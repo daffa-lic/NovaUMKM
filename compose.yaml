@@ -1,0 +1,88 @@
+name: novaumkm
+
+services:
+  postgres:
+    image: postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d # 16.16-alpine
+    pull_policy: never
+    container_name: novaumkm-postgres
+    restart: unless-stopped
+    command: ["postgres", "-c", "timezone=Asia/Jakarta"]
+    environment:
+      POSTGRES_DB: novaumkm_n8n
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${NOVAUMKM_POSTGRES_ADMIN_PASSWORD:?Set NOVAUMKM_POSTGRES_ADMIN_PASSWORD in .env}
+      NOVAUMKM_POSTGRES_APP_USER: novaumkm_n8n
+      NOVAUMKM_POSTGRES_APP_PASSWORD: ${NOVAUMKM_POSTGRES_APP_PASSWORD:?Set NOVAUMKM_POSTGRES_APP_PASSWORD in .env}
+      TZ: Asia/Jakarta
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-n8n-role.sh:/docker-entrypoint-initdb.d/10-n8n-role.sh:ro
+    networks:
+      - novaumkm
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$${NOVAUMKM_POSTGRES_APP_PASSWORD}" psql --no-psqlrc --no-password
+          -h 127.0.0.1 -p 5432 -U "$${NOVAUMKM_POSTGRES_APP_USER}" -d "$${POSTGRES_DB}"
+          -Atqc 'SELECT 1' >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  n8n:
+    image: n8nio/n8n@sha256:c72fa9f1bd9b59626deeb284824c0495625c3f6d894d395d27e241bf192d9900 # 2.44.4
+    pull_policy: never
+    container_name: novaumkm-n8n
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5679:5678"
+    environment:
+      N8N_HOST: 127.0.0.1
+      N8N_LISTEN_ADDRESS: 0.0.0.0
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:5679/
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env}
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: novaumkm_n8n
+      DB_POSTGRESDB_USER: novaumkm_n8n
+      DB_POSTGRESDB_PASSWORD: ${NOVAUMKM_POSTGRES_APP_PASSWORD:?Set NOVAUMKM_POSTGRES_APP_PASSWORD in .env}
+      GENERIC_TIMEZONE: Asia/Jakarta
+      TZ: Asia/Jakarta
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - novaumkm
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:5678/healthz/readiness', {signal: AbortSignal.timeout(4000)})
+          .then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  n8n_data:
+    name: novaumkm_n8n_data
+  postgres_data:
+    name: novaumkm_postgres_data
+
+networks:
+  novaumkm:
+    name: novaumkm_network

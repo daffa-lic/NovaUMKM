@@ -1,0 +1,4 @@
+# Teruskan header Authorization agar token Bearer dapat dibaca PHP.
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} ^(.*)
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]

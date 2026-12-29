@@ -1,0 +1,10 @@
+Options -Indexes
+
+<FilesMatch "(?i)^(?:\..*|.*\.(?:sql|csv)|(?:docker-)?compose(?:[._-][a-z0-9_.-]+)?\.ya?ml)$">
+    Require all denied
+</FilesMatch>
+
+RewriteEngine On
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !^https$ [NC]
+RewriteRule ^ https://novaumkm.infinityfreeapp.com%{REQUEST_URI} [R=308,L,NE]

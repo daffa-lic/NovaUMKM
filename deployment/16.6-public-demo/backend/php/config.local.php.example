@@ -1,0 +1,19 @@
+<?php
+declare(strict_types=1);
+
+if (!defined('NOVAUMKM_CONFIG_LOADER')) {
+    http_response_code(403);
+    exit;
+}
+
+// Salin ke config.local.php dan isi nilai khusus lingkungan ini.
+return [
+    'db_host' => '127.0.0.1',
+    'db_port' => 3306,
+    'db_name' => '',
+    'db_user' => '',
+    'db_password' => '',
+    'jwt_secret' => '',
+    'cors_origin' => '',
+    'demo_origin' => 'https://novaumkm.infinityfreeapp.com',
+];

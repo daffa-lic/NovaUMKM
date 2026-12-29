@@ -1,0 +1,5 @@
+Options -Indexes
+
+<FilesMatch "(?i)^(?:\..*|.*\.(?:sql|csv)|(?:docker-)?compose(?:[._-][a-z0-9_.-]+)?\.ya?ml)$">
+    Require all denied
+</FilesMatch>

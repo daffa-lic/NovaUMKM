@@ -1,0 +1,415 @@
+{
+  "name": "NovaUMKM — Evaluation Reminder",
+  "nodes": [
+    {
+      "id": "9cc00000-3130-4004-8000-000000000001",
+      "name": "Jadwal WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 8 1 * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4004-8000-000000000002",
+      "name": "Ambil kandidat backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        176,
+        128
+      ],
+      "parameters": {
+        "url": "http://host.docker.internal/NovaUMKM/backend/api.php?action=pending_reminders",
+        "method": "GET",
+        "options": {
+          "timeout": 8000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "81b31166-3d05-47b2-8efb-7cd3feb955f4",
+      "name": "Validasi kandidat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json;\nconst data = body.data;\nconst label = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max &&\n    !/[\\p{Cc}\\p{Cf}]/u.test(value);\nconst id = value => Number.isInteger(value) && value > 0 && value <= 4294967295;\nconst email = value => label(value, 180) && /^[^\\s,@;<>\"]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+$/i.test(value);\nif (body.success !== true || data?.test_mode !== false ||\n    !/^20\\d{2}-(?:0[1-9]|1[0-2])$/.test(data?.period_month) ||\n    !Array.isArray(data.candidates) || data.candidates.length > 200) {\n    throw new Error('Respons kandidat reminder tidak valid atau masih dalam mode uji.');\n}\nconst seen = new Set();\nconst candidates = data.candidates.map(row => {\n    if (!row || !id(row.user_id) || !id(row.umkm_id) || !email(row.email) ||\n        !label(row.umkm_name, 150) || row.period_month !== data.period_month || seen.has(row.umkm_id)) {\n        throw new Error('Data kandidat reminder tidak valid.');\n    }\n    seen.add(row.umkm_id);\n    return {umkm_id:row.umkm_id,umkm_name:row.umkm_name.trim(),email:row.email,period_month:row.period_month};\n});\nreturn candidates.length ? [{json:{candidates}}] : [];",
+        "language": "javaScript"
+      }
+    },
+    {
+      "id": "25620754-1e3c-4b35-a4d6-0d7188145ff8",
+      "name": "Split Out penerima",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        688,
+        128
+      ],
+      "parameters": {
+        "include": "noOtherFields",
+        "options": {
+          "destinationFieldName": "candidate"
+        },
+        "fieldToSplitOut": "candidates"
+      }
+    },
+    {
+      "id": "e3291ab5-de45-4063-9660-167de6c19298",
+      "name": "Hermes Susun Pengingat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        864,
+        128
+      ],
+      "parameters": {
+        "url": "http://host.docker.internal:8788/reminder/compose",
+        "method": "POST",
+        "options": {
+          "timeout": 12000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        },
+        "jsonBody": "{}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4004-8000-000000000003",
+      "name": "Siapkan email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const candidate = $('Split Out penerima').item.json.candidate;\nconst reply = $json.paragraphs;\nconst valid = Array.isArray(reply) && reply.length >= 1 && reply.length <= 2 &&\n    reply.every(p => typeof p === 'string' && p.trim() && !/[<>@*\\x60|\\p{Cc}\\p{Cf}]|https?:|www\\./iu.test(p)) &&\n    reply.join('\\n\\n').length <= 550 && /evaluasi/i.test(reply.join(' '));\nconst paragraphs = valid ? reply : [\n    'Hasil evaluasi kesehatan usaha bulan ini belum tersedia. Silakan masuk ke NovaUMKM dan lengkapi evaluasi sesuai peran Anda.',\n    'Gunakan hasilnya untuk menentukan bagian usaha yang perlu Anda tinjau bersama tim.'\n];\nconst map = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '\"':'&quot;', \"'\":'&#39;'};\nconst esc = value => value.replace(/[&<>\"']/g, ch => map[ch]);\nconst title = 'Pengingat Evaluasi Bulanan!';\nconst periodDate = candidate.period_month + '-01';\nconst period = new Intl.DateTimeFormat('id-ID', {\n    month:'long', year:'numeric', timeZone:'Asia/Jakarta'\n}).format(new Date(periodDate + 'T00:00:00+07:00'));\nconst table = 'role=\"presentation\" width=\"100%\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\"';\nconst message = paragraphs.map(p => '<p style=\"margin:0 0 12px\">' + esc(p.trim()) + '</p>').join('');\nconst html = [\n    '<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>' + title + '</title></head>',\n    '<body style=\"margin:0;padding:0;background:#F1F5F9;color:#0F172A;font:15px/1.6 Arial,sans-serif\">',\n    '<table ' + table + ' bgcolor=\"#F1F5F9\"><tr><td align=\"center\" style=\"padding:16px 10px\">',\n    '<table ' + table + ' bgcolor=\"#FFFFFF\" style=\"width:100%;max-width:640px;table-layout:fixed\">',\n    '<tr><td bgcolor=\"#0F172A\" style=\"padding:20px;color:#FFFFFF\"><strong style=\"color:#93C5FD\">NovaUMKM</strong>',\n    '<h1 style=\"margin:6px 0 0;color:#FFFFFF;font-size:24px;line-height:1.25\">' + title + '</h1></td></tr>',\n    '<tr><td style=\"padding:20px;overflow-wrap:anywhere;word-wrap:break-word\">',\n    '<table ' + table + ' bgcolor=\"#EFF6FF\" style=\"table-layout:fixed;border:1px solid #BFDBFE;border-radius:12px\"><tr><td style=\"padding:14px;color:#1E3A8A\">',\n    '<strong style=\"font-size:17px;color:#0F172A\">' + esc(candidate.umkm_name) + '</strong><br>',\n    'Periode: <strong>' + esc(period) + '</strong><br>Status: <strong>Belum Selesai</strong></td></tr></table>',\n    '<div style=\"margin-top:16px\">' + message + '</div>',\n    '<table role=\"presentation\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\"><tr><td align=\"center\" bgcolor=\"#1D4ED8\" style=\"border-radius:8px\">',\n    '<a href=\"http://localhost/NovaUMKM/\" style=\"display:inline-block;padding:12px 16px;color:#FFFFFF;font-weight:bold;text-decoration:none\">Isi Evaluasi Sekarang</a>',\n    '</td></tr></table></td></tr>',\n    '<tr><td bgcolor=\"#0F172A\" style=\"padding:14px 20px;color:#CBD5E1\"><strong style=\"color:#FFFFFF\">NovaUMKM</strong><br>Pengingat evaluasi kesehatan usaha</td></tr>',\n    '</table></td></tr></table></body></html>'\n].join('');\nreturn {json:{\n    umkm_id:candidate.umkm_id,\n    period_date:periodDate,\n    to:candidate.email,\n    subject:'Pengingat Evaluasi Bulanan NovaUMKM Sudah Dibuka!',\n    html,\n    source:valid?'hermes':'fallback'\n}};",
+        "language": "javaScript"
+      }
+    },
+    {
+      "id": "e576ac6f-7a94-4137-91d4-b76a7ba5d4f0",
+      "name": "Reservasi pengiriman",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1296,
+        128
+      ],
+      "parameters": {
+        "query": "SELECT $1::bigint AS umkm_id, ($2::date)::text AS period_date,\n       novaumkm_notifications.reserve_reminder($1::bigint, $2::date) AS reserved;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.umkm_id, $json.period_date] }}"
+        },
+        "resource": "database",
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "f4317b4c-af15-4495-969e-b0925e0cc44b",
+      "name": "Reservasi berhasil?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1472,
+        128
+      ],
+      "parameters": {
+        "options": {},
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "192a3932-759e-4b7a-b6d3-688f07026543",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.reserved }}",
+              "rightValue": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4004-8000-000000000006",
+      "name": "Kirim Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "retryOnFail": false,
+      "onError": "continueRegularOutput",
+      "position": [
+        1648,
+        128
+      ],
+      "parameters": {
+        "sendTo": "={{ $('Siapkan email').item.json.to }}",
+        "message": "={{ $('Siapkan email').item.json.html }}",
+        "options": {
+          "appendAttribution": false
+        },
+        "subject": "={{ $('Siapkan email').item.json.subject }}",
+        "resource": "message",
+        "emailType": "html",
+        "operation": "send",
+        "authentication": "oAuth2"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4004-8000-000000000007",
+      "name": "Catat terkirim",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "position": [
+        1824,
+        128
+      ],
+      "parameters": {
+        "query": "UPDATE novaumkm_notifications.reminder_delivery\nSET state='sent', gmail_message_id=$3, updated_at=now()\nWHERE umkm_id=$1 AND period_month=$2::date AND $3 ~ '^[A-Za-z0-9_-]{1,128}$'\n  AND (state='delivery_uncertain' OR (state='sent' AND gmail_message_id=$3))\nRETURNING umkm_id, period_month, state, gmail_message_id;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('Reservasi pengiriman').item.json.umkm_id, $('Reservasi pengiriman').item.json.period_date, typeof $json.id === 'string' ? $json.id : ''] }}"
+        },
+        "resource": "database",
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "49c5bf20-6e5a-4f6d-9439-4adbfe7a5245",
+      "name": "Catatan Trigger dan Input",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        16
+      ],
+      "parameters": {
+        "content": "## Trigger dan Input\nJadwal bulanan memicu pengambilan daftar kandidat.",
+        "height": 240,
+        "width": 400,
+        "color": 5
+      }
+    },
+    {
+      "id": "48a26575-a87e-461e-824b-4019cadba47f",
+      "name": "Catatan Validasi dan Keamanan",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        400,
+        16
+      ],
+      "parameters": {
+        "content": "## Validasi dan Keamanan\nPeriksa kandidat dan pastikan daftar sesuai kontrak.",
+        "height": 240,
+        "width": 224,
+        "color": 1
+      }
+    },
+    {
+      "id": "90a46ab1-41a6-472c-80fb-841f211e20ca",
+      "name": "Catatan Pemrosesan Data dan Hermes AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        656,
+        16
+      ],
+      "parameters": {
+        "content": "## Pemrosesan Data dan Hermes AI\nPecah daftar per penerima, susun pengingat, dan format email.",
+        "height": 240,
+        "width": 576,
+        "color": 6
+      }
+    },
+    {
+      "id": "321f7874-9227-4111-8f4b-cd56a32fc255",
+      "name": "Catatan Pengiriman Email dan Output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1264,
+        16
+      ],
+      "parameters": {
+        "content": "## Pengiriman Email dan Output\nReservasi satu kali per UMKM dan bulan, lalu kirim dan catat hasil.",
+        "height": 240,
+        "width": 752,
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Jadwal WIB": {
+      "main": [
+        [
+          {
+            "node": "Ambil kandidat backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim Gmail": {
+      "main": [
+        [
+          {
+            "node": "Catat terkirim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan email": {
+      "main": [
+        [
+          {
+            "node": "Reservasi pengiriman",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validasi kandidat": {
+      "main": [
+        [
+          {
+            "node": "Split Out penerima",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out penerima": {
+      "main": [
+        [
+          {
+            "node": "Hermes Susun Pengingat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservasi berhasil?": {
+      "main": [
+        [
+          {
+            "node": "Kirim Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservasi pengiriman": {
+      "main": [
+        [
+          {
+            "node": "Reservasi berhasil?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ambil kandidat backend": {
+      "main": [
+        [
+          {
+            "node": "Validasi kandidat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hermes Susun Pengingat": {
+      "main": [
+        [
+          {
+            "node": "Siapkan email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Jakarta",
+    "executionOrder": "v1",
+    "executionTimeout": 3100,
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  },
+  "active": false,
+  "pinData": {}
+}

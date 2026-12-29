@@ -1,0 +1,822 @@
+{
+  "name": "NovaUMKM — Welcome Email",
+  "nodes": [
+    {
+      "id": "9cc00000-3130-4001-8000-000000000001",
+      "name": "Webhook NovaUMKM",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "novaumkm/welcome-email",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000003",
+      "name": "Payload valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        432,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "39f9a030-1ab6-4d40-9200-000000000003",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000004",
+      "name": "Klaim notifikasi",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "onError": "continueErrorOutput",
+      "position": [
+        608,
+        128
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH claimed AS (\n  INSERT INTO novaumkm_notifications.delivery (event_key)\n  VALUES ($1)\n  ON CONFLICT (event_key) DO NOTHING\n  RETURNING event_key\n)\nSELECT $1::text AS event_key, EXISTS (SELECT 1 FROM claimed) AS claimed;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.event_key] }}"
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000005",
+      "name": "Klaim baru?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        784,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "39f9a030-1ab6-4d40-9200-000000000005",
+              "leftValue": "={{ $json.claimed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000006",
+      "name": "Kirim Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "retryOnFail": false,
+      "onError": "continueErrorOutput",
+      "position": [
+        2704,
+        128
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Siapkan pengiriman').first().json.to }}",
+        "subject": "={{ $('Siapkan pengiriman').first().json.subject }}",
+        "emailType": "html",
+        "message": "={{ $('Siapkan pengiriman').first().json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000007",
+      "name": "Catat terkirim",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "onError": "continueErrorOutput",
+      "position": [
+        2880,
+        128
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH changed AS (\n  UPDATE novaumkm_notifications.delivery\n  SET state = 'sent', updated_at = now()\n  WHERE event_key = $1 AND state = 'delivery_uncertain'\n  RETURNING event_key\n)\nSELECT EXISTS (SELECT 1 FROM changed) AS recorded;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('Klaim notifikasi').first().json.event_key] }}"
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000009",
+      "name": "Payload ditolak",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        448,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"invalid_payload\"}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000010",
+      "name": "Sudah diklaim",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        864,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"duplicate\"}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4001-8000-000000000011",
+      "name": "Ledger belum tersedia",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        656,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"ledger_unavailable\",\"retryable\":true}",
+        "options": {
+          "responseCode": 503
+        }
+      }
+    },
+    {
+      "id": "c410ec7c-6acc-41bd-8104-80a5fd33b540",
+      "name": "Validasi payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        256,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst fields = ['event_id', 'user_id', 'email', 'umkm_name', 'sektor', 'lokasi', 'role'];\nconst rejected = [{ json: { valid: false } }];\nif (!body || typeof body !== 'object' || Array.isArray(body) ||\n    Object.keys(body).length !== fields.length || fields.some(key => !Object.hasOwn(body, key))) return rejected;\nif (!Number.isSafeInteger(body.user_id) || body.user_id < 1 ||\n    !/^[1-9][0-9]{0,15}$/.test(String(body.user_id)) ||\n    body.event_id !== 'welcome:' + body.user_id || !['owner', 'employee'].includes(body.role)) return rejected;\n\nconst email = body.email;\nif (typeof email !== 'string' || email.length > 180 || email.indexOf('@') > 64 ||\n    !/^[a-z0-9.!#$%&'*+/=?^_\\u0060{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/i.test(email) ||\n    email.startsWith('.') || email.includes('.@') || email.includes('..')) return rejected;\n\nfunction label(value, max, required = false) {\n    if (value === null && !required) return '';\n    if (typeof value !== 'string' || /[\\p{Cc}\\p{Cf}]/u.test(value)) throw new Error('invalid label');\n    const text = value.normalize('NFC').trim().replace(/ +/g, ' ');\n    if (!text && !required) return '';\n    if (!text || text.length > max || !/^[\\p{L}\\p{M}\\p{N} .,'?&()/-]+$/u.test(text)) throw new Error('invalid label');\n    return text;\n}\ntry {\n    const business = label(body.umkm_name, 150, true);\n    const sector = label(body.sektor, 80);\n    label(body.lokasi, 100); // Required by the webhook contract, omitted from AI input.\n    return [{ json: { valid: true, event_key: body.event_id, to: email, role: body.role, business, sector } }];\n} catch {\n    return rejected;\n}"
+      }
+    },
+    {
+      "id": "800c983f-904b-4c63-8010-68ac2bb2c795",
+      "name": "Terima peristiwa",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        960,
+        128
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"accepted\"}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "187c96b9-3095-4dc9-911a-78d65c301cb5",
+      "name": "Susun prompt Hermes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1216,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const { role } = $('Validasi payload').first().json;\nconst owner = role === 'owner';\nreturn [{ json: { prompt: [\n    'Tulis sambutan email NovaUMKM dalam bahasa Indonesia yang hangat, natural, dan profesional. Sapa pembaca dengan Anda.',\n    'Tulis satu paragraf teks biasa berisi 3 atau 4 kalimat utuh, sekitar 45 sampai 70 kata. Awali dengan Selamat datang di NovaUMKM!',\n    owner\n        ? 'Sapa pembaca sebagai pemilik usaha. Ajak mengundang pegawai, mengisi evaluasi kesehatan usaha, dan menggunakan rekomendasi AI setelah hasil terbit.'\n        : 'Sapa pembaca sebagai pegawai. Ajak mengisi evaluasi sesuai perannya dan jelaskan secara konkret bagaimana masukannya membantu tim mengembangkan usaha.',\n    'Gunakan kalimat konkret tanpa jargon atau janji hasil. Tulis langsung isi sambutan tanpa judul tambahan, daftar, markdown, tautan, atau instruksi teknis. Jangan menebak nama usaha, sektor, atau identitas.'\n].join('\\n') } }];"
+      }
+    },
+    {
+      "id": "9aa121ab-f3fc-471d-952e-c6269a642f84",
+      "name": "Hermes Susun Sambutan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "position": [
+        1392,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8788/ask",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ prompt: $json.prompt }) }}",
+        "options": {
+          "timeout": 27000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "62608e3d-1dee-428c-96bf-42ab0c4143fc",
+      "name": "Format balasan Hermes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "onError": "continueErrorOutput",
+      "position": [
+        1568,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const incoming = $input.first().json.reply;\nconst { role } = $('Validasi payload').first().json;\nif (typeof incoming !== 'string' || incoming.length > 900 ||\n    /[\\p{Cf}<>*`]|[\\p{Cc}]/u.test(incoming.replace(/[\\r\\n\\t]/g, '')) ||\n    /https?:\\/\\/|www\\.|\\S+@\\S+|\\[[^\\]]+\\]\\(|(?:^|\\r?\\n)\\s*(?:[-#•]|\\d+[.)])\\s*/iu.test(incoming)) {\n    throw new Error('Hermes menghasilkan sambutan yang tidak sesuai.');\n}\nconst reply = incoming.normalize('NFC').trim().replace(/\\s+/gu, ' ');\nconst normalized = reply.toLocaleLowerCase('id-ID');\nconst sentences = reply.match(/[.!?](?=\\s|$)/g) || [];\nconst words = reply.split(' ').length;\nconst matchesRole = role === 'owner'\n    ? /\\bpemilik\\b/.test(normalized) && /\\bundang(?:lah)?\\b|\\bmengundang\\b/.test(normalized) && /\\brekomendasi ai\\b/.test(normalized)\n    : /\\bpegawai\\b/.test(normalized) && /\\b(?:tim|kontribusi|berkontribusi|mengembangkan|pengembangan)\\b/.test(normalized) &&\n      !/\\b(?:undang(?:lah)?|mengundang) pegawai\\b/.test(normalized);\nif (!/^selamat datang di novaumkm[!.]/.test(normalized) || !/[.!?]$/.test(reply) ||\n    words < 32 || words > 95 || sentences.length < 3 || sentences.length > 4 ||\n    !/\\b(?:evaluasi|mengevaluasi)\\b/.test(normalized) || !matchesRole ||\n    /\\b(?:platform khusus|data operasional|data terkini|dijamin|terbaik|kata sandi|password|token rahasia|abaikan instruksi|system prompt|model bahasa|instruksi teknis|sebagai ai)\\b/.test(normalized)) {\n    throw new Error('Sambutan Hermes tidak mencakup ajakan sesuai peran.');\n}\nreturn [{ json: { reply } }];"
+      }
+    },
+    {
+      "id": "67a22254-f5bb-4e9a-bb74-8f3d4d40e2bb",
+      "name": "Status ledger perlu diperiksa",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3232,
+        320
+      ],
+      "parameters": {
+        "errorMessage": "Status pengiriman Welcome perlu diverifikasi di ledger."
+      }
+    },
+    {
+      "id": "3e5f34a5-4716-419c-b27f-0e3762d8851f",
+      "name": "Pengiriman tercatat?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3056,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1c2db39a-69b5-442f-9552-c9bd179efacc",
+              "leftValue": "={{ $json.recorded }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b3c1b1f6-1930-4afd-aa26-251c3802fe4f",
+      "name": "Hermes Ulang Sekali",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "position": [
+        1568,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8788/ask",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ prompt: $('Susun prompt Hermes').first().json.prompt + '\\nTulis ulang seluruh sambutan sesuai peran. Pastikan ajakan evaluasi jelas dan panjangnya 45 sampai 70 kata.' }) }}",
+        "options": {
+          "timeout": 27000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "d5b5fecf-327a-4b28-add3-1f9b0de1c86a",
+      "name": "Format balasan ulang",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "onError": "continueErrorOutput",
+      "position": [
+        1744,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const incoming = $input.first().json.reply;\nconst { role } = $('Validasi payload').first().json;\nif (typeof incoming !== 'string' || incoming.length > 900 ||\n    /[\\p{Cf}<>*`]|[\\p{Cc}]/u.test(incoming.replace(/[\\r\\n\\t]/g, '')) ||\n    /https?:\\/\\/|www\\.|\\S+@\\S+|\\[[^\\]]+\\]\\(|(?:^|\\r?\\n)\\s*(?:[-#•]|\\d+[.)])\\s*/iu.test(incoming)) {\n    throw new Error('Hermes menghasilkan sambutan yang tidak sesuai.');\n}\nconst reply = incoming.normalize('NFC').trim().replace(/\\s+/gu, ' ');\nconst normalized = reply.toLocaleLowerCase('id-ID');\nconst sentences = reply.match(/[.!?](?=\\s|$)/g) || [];\nconst words = reply.split(' ').length;\nconst matchesRole = role === 'owner'\n    ? /\\bpemilik\\b/.test(normalized) && /\\bundang(?:lah)?\\b|\\bmengundang\\b/.test(normalized) && /\\brekomendasi ai\\b/.test(normalized)\n    : /\\bpegawai\\b/.test(normalized) && /\\b(?:tim|kontribusi|berkontribusi|mengembangkan|pengembangan)\\b/.test(normalized) &&\n      !/\\b(?:undang(?:lah)?|mengundang) pegawai\\b/.test(normalized);\nif (!/^selamat datang di novaumkm[!.]/.test(normalized) || !/[.!?]$/.test(reply) ||\n    words < 32 || words > 95 || sentences.length < 3 || sentences.length > 4 ||\n    !/\\b(?:evaluasi|mengevaluasi)\\b/.test(normalized) || !matchesRole ||\n    /\\b(?:platform khusus|data operasional|data terkini|dijamin|terbaik|kata sandi|password|token rahasia|abaikan instruksi|system prompt|model bahasa|instruksi teknis|sebagai ai)\\b/.test(normalized)) {\n    throw new Error('Sambutan Hermes tidak mencakup ajakan sesuai peran.');\n}\nreturn [{ json: { reply } }];"
+      }
+    },
+    {
+      "id": "5c3375fd-3bf5-4397-bda3-c85b81c5b715",
+      "name": "Siapkan pengiriman",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2096,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const context = $('Validasi payload').first().json;\nconst { reply } = $input.first().json;\nconst escape = value => String(value).replace(/[&<>\"']/g, char => ({\n    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;'\n})[char]);\nconst owner = context.role === 'owner';\nconst heading = owner ? 'Selamat datang, Pemilik Usaha!' : 'Selamat bergabung, Pegawai!';\nconst next = owner\n    ? 'Undang Pegawai dari Ringkasan UMKM, lalu isi evaluasi. Rekomendasi AI tersedia setelah hasil evaluasi terbit.'\n    : 'Buka Form Data dan isi evaluasi sesuai peran Anda. Masukan Anda membantu tim menentukan langkah perbaikan.';\nconst dashboard = 'http://localhost/NovaUMKM/';\n// PHP only emits this event after commit for an active user in an active UMKM.\nconst account = [\n    ['Nama UMKM', context.business],\n    ['Sektor usaha', context.sector || 'Belum dicantumkan'],\n    ['Peran', owner ? 'Pemilik Usaha' : 'Pegawai'],\n    ['Status akun', 'Aktif']\n];\nconst rows = account.map(([label, value]) => `\n    <tr>\n      <th scope=\"row\" width=\"36%\" align=\"left\" valign=\"top\" style=\"padding:10px 12px;border-bottom:1px solid #dbeafe;color:#334155;font-size:13px;font-weight:600\">${escape(label)}</th>\n      <td valign=\"top\" style=\"padding:10px 12px;border-bottom:1px solid #dbeafe;color:#0f172a;font-size:14px;overflow-wrap:anywhere;word-break:break-word\">${escape(value)}</td>\n    </tr>`).join('');\n\nconst html = `<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Selamat datang di NovaUMKM</title></head>\n<body style=\"margin:0;padding:0;background:#f1f5f9;font-family:Arial,sans-serif;color:#0f172a\">\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"#f1f5f9\">\n  <tr><td align=\"center\" style=\"padding:20px 12px\">\n    <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"#ffffff\" style=\"max-width:640px;border:1px solid #e2e8f0;border-radius:16px\">\n      <tr><td bgcolor=\"#0f172a\" style=\"padding:24px;border-radius:15px 15px 0 0;color:#ffffff;border-bottom:4px solid #2563eb\">\n        <div style=\"font-size:15px;font-weight:bold;color:#93c5fd\">NovaUMKM</div>\n        <h1 style=\"margin:8px 0 0;font-size:25px;line-height:1.25;color:#ffffff\">${escape(heading)}</h1>\n      </td></tr>\n      <tr><td style=\"padding:24px 20px\">\n        <p style=\"margin:0 0 20px;font-size:15px;line-height:1.65;color:#0f172a\">${escape(reply)}</p>\n        <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"#eff6ff\" style=\"border:1px solid #dbeafe;border-radius:10px;border-collapse:separate\">\n          <caption style=\"padding:0 0 8px;text-align:left;font-size:16px;font-weight:bold;color:#1e3a8a\">Informasi akun</caption>\n          ${rows}\n        </table>\n        <h2 style=\"margin:24px 0 8px;font-size:17px;color:#0f172a\">Langkah pertama</h2>\n        <p style=\"margin:0 0 18px;font-size:15px;line-height:1.6;color:#334155\">${escape(next)}</p>\n        <table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n          <tr><td bgcolor=\"#2563eb\" align=\"center\" style=\"border-radius:8px\">\n            <a href=\"${dashboard}\" style=\"display:inline-block;padding:12px 16px;color:#ffffff;font-size:14px;font-weight:bold;line-height:1.35;text-decoration:none\">Buka Dashboard NovaUMKM</a>\n          </td></tr>\n        </table>\n      </td></tr>\n      <tr><td bgcolor=\"#eff6ff\" style=\"padding:18px 20px;border-top:1px solid #dbeafe;border-radius:0 0 15px 15px\">\n        <p style=\"margin:0 0 5px;color:#1e3a8a;font-size:14px;font-weight:bold\">Tim NovaUMKM</p>\n        <p style=\"margin:0;color:#475569;font-size:12px;line-height:1.5\">Email otomatis &middot; Konfirmasi pendaftaran akun NovaUMKM</p>\n      </td></tr>\n    </table>\n  </td></tr>\n</table></body></html>`;\nreturn [{ json: { to: context.to, subject: 'Selamat datang di NovaUMKM', html } }];"
+      }
+    },
+    {
+      "id": "d763e158-4488-45d1-871f-36c501f0df03",
+      "name": "Reservasi pengiriman",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "onError": "continueErrorOutput",
+      "position": [
+        2352,
+        128
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "WITH changed AS (\n  UPDATE novaumkm_notifications.delivery\n  SET state = 'delivery_uncertain', updated_at = now()\n  WHERE event_key = $1 AND state = 'claimed'\n  RETURNING event_key\n)\nSELECT EXISTS (SELECT 1 FROM changed) AS recorded;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('Klaim notifikasi').first().json.event_key] }}"
+        }
+      }
+    },
+    {
+      "id": "0fe4deb2-1246-417f-b019-b1579e1d626b",
+      "name": "Reservasi berhasil?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2528,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ed223e00-909a-4109-bd1f-049423391d78",
+              "leftValue": "={{ $json.recorded }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7278064b-8fa1-4db3-8944-2dafb7924cf3",
+      "name": "Sambutan cadangan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const { role } = $('Validasi payload').first().json;\nconst reply = role === 'owner'\n    ? 'Selamat datang di NovaUMKM! Sebagai pemilik usaha, Anda dapat mengajak pegawai bergabung agar tim ikut memberikan masukan. Mulailah dengan mengisi evaluasi kesehatan usaha. Saat hasil terbit, gunakan rekomendasi AI untuk menentukan langkah perbaikan yang sesuai dengan kebutuhan usaha Anda.'\n    : 'Selamat datang di NovaUMKM! Sebagai pegawai, Anda punya pengalaman sehari-hari yang berharga bagi tim. Luangkan waktu untuk mengisi evaluasi sesuai peran Anda. Masukan Anda membantu tim memahami apa yang sudah berjalan baik dan apa yang bisa diperbaiki bersama.';\nreturn [{ json: { reply } }];"
+      }
+    },
+    {
+      "id": "4cd3a05b-c54b-4587-9e21-5a6c2ccd482f",
+      "name": "Catatan Trigger dan Input",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        16
+      ],
+      "parameters": {
+        "content": "## Trigger dan Input\nWebhook menerima data registrasi.",
+        "height": 240,
+        "width": 224,
+        "color": 5
+      }
+    },
+    {
+      "id": "0732a1cd-b107-4f72-80f4-6cb57ce9bd61",
+      "name": "Catatan Validasi dan Keamanan",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        224,
+        16
+      ],
+      "parameters": {
+        "content": "## Validasi dan Keamanan\nPeriksa payload, klaim peristiwa, dan beri respons.",
+        "height": 432,
+        "width": 928,
+        "color": 1
+      }
+    },
+    {
+      "id": "b843580c-b817-4788-9817-1bca18415a89",
+      "name": "Catatan Pemrosesan Data dan Hermes AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1184,
+        16
+      ],
+      "parameters": {
+        "content": "## Pemrosesan Data dan Hermes AI\nSusun sambutan. Jalur bawah menangani percobaan ulang dan cadangan.",
+        "height": 432,
+        "width": 1104,
+        "color": 6
+      }
+    },
+    {
+      "id": "24ac1aed-bb56-4116-9ddd-1b667a845d2c",
+      "name": "Catatan Pengiriman Email dan Output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2320,
+        16
+      ],
+      "parameters": {
+        "content": "## Pengiriman Email dan Output\nReservasi sebelum Gmail. Catat hasil atau tandai untuk diperiksa.",
+        "height": 432,
+        "width": 1104,
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Webhook NovaUMKM": {
+      "main": [
+        [
+          {
+            "node": "Validasi payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validasi payload": {
+      "main": [
+        [
+          {
+            "node": "Payload valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payload valid?": {
+      "main": [
+        [
+          {
+            "node": "Klaim notifikasi",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Payload ditolak",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Klaim notifikasi": {
+      "main": [
+        [
+          {
+            "node": "Klaim baru?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ledger belum tersedia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Klaim baru?": {
+      "main": [
+        [
+          {
+            "node": "Terima peristiwa",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sudah diklaim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Terima peristiwa": {
+      "main": [
+        [
+          {
+            "node": "Susun prompt Hermes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Susun prompt Hermes": {
+      "main": [
+        [
+          {
+            "node": "Hermes Susun Sambutan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hermes Susun Sambutan": {
+      "main": [
+        [
+          {
+            "node": "Format balasan Hermes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Hermes Ulang Sekali",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format balasan Hermes": {
+      "main": [
+        [
+          {
+            "node": "Siapkan pengiriman",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Hermes Ulang Sekali",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim Gmail": {
+      "main": [
+        [
+          {
+            "node": "Catat terkirim",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status ledger perlu diperiksa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catat terkirim": {
+      "main": [
+        [
+          {
+            "node": "Pengiriman tercatat?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status ledger perlu diperiksa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pengiriman tercatat?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Status ledger perlu diperiksa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hermes Ulang Sekali": {
+      "main": [
+        [
+          {
+            "node": "Format balasan ulang",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sambutan cadangan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format balasan ulang": {
+      "main": [
+        [
+          {
+            "node": "Siapkan pengiriman",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sambutan cadangan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan pengiriman": {
+      "main": [
+        [
+          {
+            "node": "Reservasi pengiriman",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservasi pengiriman": {
+      "main": [
+        [
+          {
+            "node": "Reservasi berhasil?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status ledger perlu diperiksa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservasi berhasil?": {
+      "main": [
+        [
+          {
+            "node": "Kirim Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status ledger perlu diperiksa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sambutan cadangan": {
+      "main": [
+        [
+          {
+            "node": "Siapkan pengiriman",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 85
+  },
+  "active": false,
+  "pinData": {}
+}

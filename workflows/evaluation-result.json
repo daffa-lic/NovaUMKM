@@ -1,0 +1,883 @@
+{
+  "name": "NovaUMKM — Evaluation Result",
+  "nodes": [
+    {
+      "id": "9cc00000-3130-4003-8000-000000000001",
+      "name": "Webhook NovaUMKM",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        304
+      ],
+      "parameters": {
+        "path": "novaumkm/evaluation-result",
+        "options": {},
+        "httpMethod": "POST",
+        "responseMode": "responseNode",
+        "authentication": "headerAuth"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000002",
+      "name": "Validasi hasil",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        256,
+        304
+      ],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst rejected = [{ json: { valid: false } }];\nconst keys = (object, names) => object && typeof object === 'object' && !Array.isArray(object) &&\n    Object.keys(object).length === names.length && names.every(name => Object.hasOwn(object, name));\nconst id = value => Number.isSafeInteger(value) && value > 0 && String(value).length <= 16;\nconst bounded = (value, max, decimals) => typeof value === 'number' && Number.isFinite(value) &&\n    value >= 0 && value <= max && Math.abs(value * decimals - Math.round(value * decimals)) < 1e-8;\nconst label = (value, max) => typeof value === 'string' && value.trim().length > 0 &&\n    value.length <= max && !/[\\p{Cc}\\p{Cf}]/u.test(value);\nconst factors = ['INS', 'OV', 'LDI', 'WEQ', 'OPS', 'ECT'];\nif (!keys(body, ['result_id', 'recipient_id', 'email', 'umkm_name', 'period_name', 'score_on_5', 'health_category', 'status', 'factor_scores']) ||\n    !id(body.result_id) || !id(body.recipient_id) || body.status !== 'published' ||\n    !label(body.umkm_name, 150) || !label(body.period_name, 120) ||\n    !bounded(body.score_on_5, 5, 100) ||\n    !['SANGAT BAIK', 'BAIK', 'CUKUP', 'PERLU PERHATIAN'].includes(body.health_category) ||\n    !keys(body.factor_scores, factors) || !factors.every(f => bounded(body.factor_scores[f], 1, 10000))) return rejected;\nconst email = body.email;\nif (typeof email !== 'string' || email.length > 180 || email.indexOf('@') > 64 || email.startsWith('.') ||\n    email.includes('.@') || email.includes('..') || !/^[a-z0-9.!#$%&'*+/=?^_\\u0060{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/i.test(email)) return rejected;\nreturn [{ json: {\n    valid: true, result_id: body.result_id, umkm_name: body.umkm_name.trim(), period_name: body.period_name.trim(),\n    score_on_5: body.score_on_5, health_category: body.health_category, status: body.status,\n    factor_scores: body.factor_scores\n} }];"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000003",
+      "name": "Payload valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        432,
+        304
+      ],
+      "parameters": {
+        "options": {},
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "39f9a030-1ab6-4d40-9200-000000000003",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000004",
+      "name": "Simpan riwayat hasil",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "onError": "continueErrorOutput",
+      "position": [
+        608,
+        304
+      ],
+      "parameters": {
+        "query": "WITH recorded AS (\n  INSERT INTO novaumkm_notifications.evaluation_history\n    (result_id, umkm_name, period_name, score_on_5, health_category, status, ins, ov, ldi, weq, ops, ect)\n  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)\n  ON CONFLICT (result_id) DO NOTHING\n  RETURNING result_id, score_on_5, health_category, status\n)\nSELECT result_id, score_on_5, health_category, status, true AS inserted FROM recorded\nUNION ALL\nSELECT $1::bigint, NULL, NULL, NULL, false WHERE NOT EXISTS (SELECT 1 FROM recorded);",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.result_id, $json.umkm_name, $json.period_name, $json.score_on_5, $json.health_category, $json.status, $json.factor_scores.INS, $json.factor_scores.OV, $json.factor_scores.LDI, $json.factor_scores.WEQ, $json.factor_scores.OPS, $json.factor_scores.ECT] }}"
+        },
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000005",
+      "name": "Riwayat baru?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        784,
+        304
+      ],
+      "parameters": {
+        "options": {},
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "39f9a030-1ab6-4d40-9200-000000000005",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.inserted }}",
+              "rightValue": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000012",
+      "name": "Hasil diterima",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        960,
+        304
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": 202
+        },
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'accepted', result_id: Number($json.result_id), score_on_5: Number($json.score_on_5), health_category: $json.health_category, result_status: $json.status } }}"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000010",
+      "name": "Riwayat sudah ada",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        960,
+        480
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        },
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"duplicate\"}"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000009",
+      "name": "Payload ditolak",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        448,
+        480
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": 400
+        },
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"invalid_payload\"}"
+      }
+    },
+    {
+      "id": "9cc00000-3130-4003-8000-000000000011",
+      "name": "Penyimpanan belum tersedia",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        672,
+        480
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": 503
+        },
+        "respondWith": "json",
+        "responseBody": "{\"status\":\"storage_unavailable\",\"retryable\":true}"
+      }
+    },
+    {
+      "id": "2aa415df-62f9-47c3-982e-f5ed5714d2c8",
+      "name": "Ambil hak proses laporan",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1216,
+        304
+      ],
+      "parameters": {
+        "query": "WITH lease AS (\n    INSERT INTO novaumkm_notifications.evaluation_report AS job (result_id, state, attempt, lease_until)\n    VALUES ($1, 'processing', 1, now() + interval '5 minutes')\n    ON CONFLICT (result_id) DO UPDATE\n    SET attempt = job.attempt + 1, lease_until = now() + interval '5 minutes', updated_at = now()\n    WHERE job.state = 'processing' AND job.lease_until <= now()\n    RETURNING result_id, attempt\n)\nSELECT h.result_id, lease.attempt, h.umkm_name, h.period_name, h.score_on_5, h.health_category,\n       h.ins, h.ov, h.ldi, h.weq, h.ops, h.ect\nFROM lease JOIN novaumkm_notifications.evaluation_history h USING (result_id)\nUNION ALL\nSELECT result_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL\nFROM novaumkm_notifications.evaluation_report\nWHERE result_id = $1 AND state = 'ready';",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('Validasi hasil').first().json.result_id] }}"
+        },
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "8cab6361-e174-4329-a832-05006f86981c",
+      "name": "Siapkan skor resmi",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const snapshot = $input.first().json;\nconst factors = ['INS', 'OV', 'LDI', 'WEQ', 'OPS', 'ECT'];\nreturn [{ json: {\n    score_on_5: Number(snapshot.score_on_5),\n    health_category: snapshot.health_category,\n    factor_scores: Object.fromEntries(factors.map(key => [key, Number(snapshot[key.toLowerCase()])]))\n} }];"
+      }
+    },
+    {
+      "id": "206e4c94-8703-44d1-b12c-228cc2f6fa2b",
+      "name": "Hermes Analisis Kondisi",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 750,
+      "onError": "continueRegularOutput",
+      "position": [
+        1744,
+        128
+      ],
+      "parameters": {
+        "url": "http://host.docker.internal:8788/evaluation/analysis",
+        "method": "POST",
+        "options": {
+          "timeout": 27000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        },
+        "jsonBody": "={{ JSON.stringify($('Siapkan skor resmi').first().json) }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "2b93637c-04d5-4b48-b8a0-43841d1f990e",
+      "name": "Hermes Tiga Rekomendasi",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 750,
+      "onError": "continueRegularOutput",
+      "position": [
+        1920,
+        128
+      ],
+      "parameters": {
+        "url": "http://host.docker.internal:8788/evaluation/recommendations",
+        "method": "POST",
+        "options": {
+          "timeout": 27000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        },
+        "jsonBody": "={{ JSON.stringify($('Siapkan skor resmi').first().json) }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "1939fc6c-2cb2-45bc-8511-ccb06b4735bf",
+      "name": "Validasi dan format laporan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2096,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const snapshot = $('Ambil hak proses laporan').first().json;\nconst official = $('Siapkan skor resmi').first().json;\nconst analysisReply = $('Hermes Analisis Kondisi').first().json.analysis;\nconst recommendationsReply = $input.first().json.recommendations;\nconst text = (value, min, max) => typeof value === 'string' && value.trim().length >= min &&\n    value.length <= max && !/[<>\\x00-\\x1f\\x7f\\p{Cf}*@`]|https?:|www\\.|\\[[^\\]]*\\]\\(/iu.test(value);\n\n\nconst factorActions = {\n    INS: 'Inventarisasi sumber daya yang tersedia dan tandai kebutuhan yang menghambat kegiatan harian.',\n    OV: 'Sepakati dua kebiasaan kerja bersama dan bahas penerapannya pada pertemuan tim.',\n    LDI: 'Tetapkan satu penanggung jawab untuk tiap tugas utama dan jadwalkan pengecekan mingguan.',\n    WEQ: 'Tanyakan satu hambatan kerja kepada tiap anggota tim dan sepakati tindakan yang dapat dicoba.',\n    OPS: 'Dokumentasikan satu proses yang berulang dan buat daftar periksa singkat untuk menjalankannya.',\n    ECT: 'Catat satu perubahan di pasar atau lingkungan usaha dan pilih langkah yang bisa diuji minggu ini.'\n};\nconst factorNames = { INS: 'Sumber Daya', OV: 'Budaya', LDI: 'Kepemimpinan', WEQ: 'Proses', OPS: 'Inovasi', ECT: 'Eksternal' };\nconst priorities = Object.keys(factorNames).sort((a, b) => official.factor_scores[a] - official.factor_scores[b]).slice(0, 3);\nconst unrelated = /\\b(?:cpu|kuantum|quantum|blockchain|kripto|crypto)\\b/i;\nconst validAnalysis = text(analysisReply, 30, 500) && !unrelated.test(analysisReply) && priorities.every(key => analysisReply.includes(factorNames[key] + ' ('));\nconst validRecommendations = Array.isArray(recommendationsReply) && recommendationsReply.length === 3 &&\n    recommendationsReply.every((item, idx) => text(item, 15, 220) && !unrelated.test(item) && item.startsWith(factorNames[priorities[idx]] + ' \\u2014 '));\nconst decimal = value => String(value).replace('.', ',');\nconst summary = priorities.map(key => factorNames[key] + ' (' + decimal(official.factor_scores[key]) + '/1)').join(', ');\nconst analysis = validAnalysis ? analysisReply.trim() : 'Hasil evaluasi berada pada kategori ' + official.health_category +\n    ' dengan skor ' + decimal(official.score_on_5) + '/5. Prioritas berdasarkan tiga skor terendah adalah ' + summary + '.';\nconst recommendations = validRecommendations ? recommendationsReply.map(item => item.trim()) :\n    priorities.map(key => factorNames[key] + ' \\u2014 ' + factorActions[key]);\nreturn [{ json: {\n    result_id: snapshot.result_id, attempt: snapshot.attempt,\n    report: {\n        umkm_name: snapshot.umkm_name, period_name: snapshot.period_name,\n        score_on_5: official.score_on_5, health_category: official.health_category, analysis, recommendations,\n        source: { analysis: validAnalysis ? 'hermes' : 'fallback', recommendations: validRecommendations ? 'hermes' : 'fallback' }\n    }\n} }];"
+      }
+    },
+    {
+      "id": "29a1e23a-4812-44b6-a28c-366b2fe89af4",
+      "name": "Simpan laporan siap kirim",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2272,
+        128
+      ],
+      "parameters": {
+        "query": "UPDATE novaumkm_notifications.evaluation_report\nSET state = 'ready', lease_until = NULL, report = $3::jsonb, updated_at = now()\nWHERE result_id = $1 AND attempt = $2 AND state = 'processing' AND lease_until > now()\nRETURNING result_id, state;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.result_id, $json.attempt, JSON.stringify($json.report)] }}"
+        },
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "b7895d9e-e687-41f8-b3ea-d21af4cdad05",
+      "name": "Perlu susun laporan?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1392,
+        304
+      ],
+      "parameters": {
+        "options": {},
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "b5a06c92-dec7-47b1-81f3-d50259183d80",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.attempt !== null }}",
+              "rightValue": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "24241087-7d2b-4bb7-902f-d4e9ff2cb5b9",
+      "name": "Baca laporan siap kirim",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2448,
+        304
+      ],
+      "parameters": {
+        "query": "SELECT q.result_id, q.report, h.umkm_name, h.period_name, h.score_on_5, h.health_category,\n       h.ins, h.ov, h.ldi, h.weq, h.ops, h.ect\nFROM novaumkm_notifications.evaluation_report q\nJOIN novaumkm_notifications.evaluation_history h USING (result_id)\nWHERE q.result_id = $1 AND q.state = 'ready';",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.result_id] }}"
+        },
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "7307e9d0-1a52-4ef4-89a1-68319d187305",
+      "name": "Verifikasi penerima Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2704,
+        304
+      ],
+      "parameters": {
+        "url": "http://host.docker.internal/NovaUMKM/backend/api.php",
+        "options": {
+          "timeout": 4000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        },
+        "sendQuery": true,
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "action",
+              "value": "notification_evaluation_recipient"
+            },
+            {
+              "name": "result_id",
+              "value": "={{ String($json.result_id) }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "851d224a-c3eb-4d29-b714-3b9a82522106",
+      "name": "Format email evaluasi",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        304
+      ],
+      "parameters": {
+        "jsCode": "const saved = $('Baca laporan siap kirim').first().json;\nconst reply = $input.first().json;\nconst owner = reply.data;\nconst report = saved.report;\nconst text = (value, limit) => typeof value === \"string\" && value.trim().length > 0 &&\n    value.length <= limit && !/[\\x00-\\x1f\\x7f\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/u.test(value);\nif (reply.success !== true || owner?.result_id !== Number(saved.result_id) || typeof owner.email !== \"string\" ||\n    owner.email.length > 180 || !/^[^\\s,@;<>\"]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+$/i.test(owner.email)) {\n    throw new Error('Penerima laporan tidak valid.');\n}\nconst factors = [[\"INS\",\"Sumber Daya — Institutional Resources\"],[\"OV\",\"Budaya — Organizational Values\"],[\"LDI\",\"Kepemimpinan — Leader Involvement\"],[\"WEQ\",\"Proses — Work Environment Quality\"],[\"OPS\",\"Inovasi — Operational Stability\"],[\"ECT\",\"Eksternal — Economic Connectivity\"]];\nconst numeric = (value, max) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&\n    Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= max;\nconst total = Number(saved.score_on_5);\nconst category = saved.health_category;\nif (!report || !text(saved.umkm_name, 150) || !text(saved.period_name, 120) ||\n    !numeric(saved.score_on_5, 5) || !factors.every(([key]) => numeric(saved[key.toLowerCase()], 1)) ||\n    !['SANGAT BAIK', 'BAIK', 'CUKUP', 'PERLU PERHATIAN'].includes(category) ||\n    !text(report.analysis, 500) || !Array.isArray(report.recommendations) || report.recommendations.length !== 3 ||\n    !report.recommendations.every(item => text(item, 220))) throw new Error('Laporan tersimpan tidak valid.');\n\nconst escapeMap = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '\"':'&quot;', \"'\":'&#39;'};\nconst esc = value => value.replace(/[&<>\"']/g, ch => escapeMap[ch]);\nconst decimal = value => value.toFixed(2).replace('.', ',');\nconst table = 'width=\"100%\" border=\"0\" cellpadding=\"0\" cellspacing=\"0\"';\nconst bar = normalized => {\n    const percent = Math.round(normalized * 100);\n    const segment = (width, color) => width ? '<td width=\"' + width + '%\" bgcolor=\"' + color +\n        '\" style=\"height:6px;font-size:0;line-height:6px\">&nbsp;</td>' : '';\n    return '<table role=\"presentation\" ' + table + ' aria-hidden=\"true\" style=\"width:100%;table-layout:fixed\"><tr>' +\n        segment(percent, '#2563EB') + segment(100 - percent, '#E2E8F0') + '</tr></table>';\n};\nconst rows = factors.map(([code, name]) => {\n    const normalized = Number(saved[code.toLowerCase()]);\n    return '<tr><th scope=\"row\" align=\"left\" style=\"padding:10px 8px 5px 0;font-weight:normal;overflow-wrap:anywhere\"><strong style=\"color:#1D4ED8\">' +\n        code + '</strong> ' + esc(name) + '</th><td align=\"right\" style=\"padding:10px 0 5px;white-space:nowrap\"><strong>' +\n        decimal(normalized * 5) + ' / 5</strong></td></tr><tr><td colspan=\"2\" style=\"padding:0 0 8px\">' + bar(normalized) + '</td></tr>';\n}).join('');\nconst heading = title => '<h2 style=\"margin:18px 0 6px;font-size:18px;line-height:1.35;color:#0F172A\">' + title + '</h2>';\nconst items = report.recommendations.map(item => '<li style=\"margin:0 0 8px\">' + esc(item) + '</li>').join('');\nconst title = 'Laporan Evaluasi Kesehatan Usaha';\nconst html = [\n    '<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>' + title + '</title></head>',\n    '<body style=\"margin:0;padding:0;background:#F1F5F9;color:#0F172A;font-family:Arial,sans-serif;font-size:14px;line-height:1.5\">',\n    '<table role=\"presentation\" ' + table + ' bgcolor=\"#F1F5F9\"><tr><td align=\"center\" style=\"padding:16px 10px\">',\n    '<table role=\"presentation\" ' + table + ' bgcolor=\"#FFFFFF\" style=\"width:100%;max-width:640px\">',\n    '<tr><td bgcolor=\"#0F172A\" style=\"padding:22px;color:#FFFFFF\"><span style=\"font-size:16px;font-weight:bold;color:#93C5FD\">NovaUMKM</span>',\n    '<h1 style=\"margin:8px 0 0;color:#FFFFFF;font-size:24px;line-height:1.25\">' + title + '</h1></td></tr>',\n    '<tr><td style=\"padding:20px 18px\"><p style=\"margin:0 0 16px;overflow-wrap:anywhere\"><strong>UMKM:</strong> ' + esc(saved.umkm_name) +\n        '<br><strong>Periode:</strong> ' + esc(saved.period_name) + '</p>',\n    '<table role=\"presentation\" ' + table + ' bgcolor=\"#EFF6FF\" style=\"border:1px solid #BFDBFE;border-radius:12px\"><tr><td style=\"padding:14px;color:#1E3A8A\">Total skor<br>',\n    '<strong style=\"font-size:28px;color:#0F172A\">' + decimal(total) + ' / 5</strong><br>Kategori kesehatan: <strong>' + esc(category) + '</strong></td></tr></table>',\n    heading('Skor enam faktor'),\n    '<table ' + table + ' aria-label=\"Skor per faktor, skala nol sampai lima\" style=\"width:100%;table-layout:fixed\">',\n    '<tr><th scope=\"col\" align=\"left\" width=\"73%\" style=\"padding:4px 0;color:#475569\">Faktor</th><th scope=\"col\" align=\"right\" width=\"27%\" style=\"padding:4px 0;color:#475569\">Skor</th></tr>',\n    rows + '</table>',\n    heading('Analisis kondisi usaha'), '<p style=\"margin:0;overflow-wrap:anywhere\">' + esc(report.analysis) + '</p>',\n    heading('Tiga rekomendasi praktis'), '<ol style=\"margin:0;padding-left:22px;overflow-wrap:anywhere\">' + items + '</ol></td></tr>',\n    '<tr><td bgcolor=\"#0F172A\" style=\"padding:16px 18px;color:#CBD5E1\"><strong style=\"color:#FFFFFF\">NovaUMKM</strong><br>Ringkasan hasil evaluasi kesehatan usaha.</td></tr>',\n    '</table></td></tr></table></body></html>'\n].join('');\nreturn [{json:{result_id:Number(saved.result_id),to:owner.email,subject:title + ' NovaUMKM \\u2014 ' + saved.umkm_name,html}}];"
+      }
+    },
+    {
+      "id": "4cc7f8ed-5e1b-4dd7-ac44-719b0259fe1e",
+      "name": "Reservasi pengiriman laporan",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3056,
+        304
+      ],
+      "parameters": {
+        "query": "SELECT result_id FROM novaumkm_notifications.reserve_evaluation_report($1::bigint);",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.result_id] }}"
+        },
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "f6627d1c-4e31-4c68-8413-db298a09ad97",
+      "name": "Kirim Gmail Evaluasi",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "onError": "continueErrorOutput",
+      "position": [
+        3232,
+        304
+      ],
+      "parameters": {
+        "sendTo": "={{ $('Format email evaluasi').first().json.to }}",
+        "message": "={{ $('Format email evaluasi').first().json.html }}",
+        "options": {
+          "appendAttribution": false
+        },
+        "subject": "={{ $('Format email evaluasi').first().json.subject }}"
+      }
+    },
+    {
+      "id": "6ae78433-3666-4073-901c-ac785a554119",
+      "name": "Gmail message ID valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3408,
+        304
+      ],
+      "parameters": {
+        "options": {},
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "4c07d8f8-43ec-45f8-8cee-6a92eef6f003",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "leftValue": "={{ typeof $json.id === \"string\" && /^[A-Za-z0-9_-]{1,128}$/.test($json.id) }}",
+              "rightValue": ""
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f9f99b2f-0814-4b33-8bbf-322e92abc2d7",
+      "name": "Catat laporan terkirim",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "position": [
+        3584,
+        304
+      ],
+      "parameters": {
+        "query": "UPDATE novaumkm_notifications.evaluation_report\nSET state = 'sent', gmail_message_id = $2, updated_at = now()\nWHERE result_id = $1 AND (state = 'sending' OR (state = 'sent' AND gmail_message_id = $2))\nRETURNING result_id, state, gmail_message_id;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('Reservasi pengiriman laporan').first().json.result_id, $json.id] }}"
+        },
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "006b1eda-0b88-4f40-bd45-8d8c8cfbde2f",
+      "name": "Catat pengiriman belum pasti",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "position": [
+        3584,
+        480
+      ],
+      "parameters": {
+        "query": "UPDATE novaumkm_notifications.evaluation_report\nSET state = 'delivery_uncertain', updated_at = now()\nWHERE result_id = $1 AND state = 'sending'\nRETURNING result_id, state;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('Reservasi pengiriman laporan').first().json.result_id] }}"
+        },
+        "operation": "executeQuery"
+      }
+    },
+    {
+      "id": "8f60b797-1e35-48db-965d-9118cc63d3e8",
+      "name": "Catatan Trigger dan Input",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        192
+      ],
+      "parameters": {
+        "content": "## Trigger dan Input\nWebhook menerima hasil evaluasi yang terbit.",
+        "height": 240,
+        "width": 224,
+        "color": 5
+      }
+    },
+    {
+      "id": "ae8b81cd-e901-45e9-8569-c2315b26c493",
+      "name": "Catatan Validasi dan Keamanan",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {
+        "content": "## Validasi dan Keamanan\nValidasi, simpan snapshot, dan tangani duplikasi atau kegagalan penyimpanan.",
+        "height": 416,
+        "width": 928,
+        "color": 1
+      }
+    },
+    {
+      "id": "860ec3b3-2cea-49e3-8cc3-e5846dd7464d",
+      "name": "Catatan Pemrosesan Data dan Hermes AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1184,
+        16
+      ],
+      "parameters": {
+        "content": "## Pemrosesan Data dan Hermes AI\nSusun laporan dari skor. Jalur bawah memakai laporan yang sudah siap.",
+        "height": 416,
+        "width": 1456,
+        "color": 6
+      }
+    },
+    {
+      "id": "bfe439f3-2206-46d4-a25f-a25e58cd138e",
+      "name": "Catatan Pengiriman Email dan Output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2672,
+        192
+      ],
+      "parameters": {
+        "content": "## Pengiriman Email dan Output\nVerifikasi Owner, reservasi pengiriman, lalu catat status Gmail.",
+        "height": 416,
+        "width": 1104,
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Webhook NovaUMKM": {
+      "main": [
+        [
+          {
+            "node": "Validasi hasil",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validasi hasil": {
+      "main": [
+        [
+          {
+            "node": "Payload valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payload valid?": {
+      "main": [
+        [
+          {
+            "node": "Simpan riwayat hasil",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Payload ditolak",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simpan riwayat hasil": {
+      "main": [
+        [
+          {
+            "node": "Riwayat baru?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Penyimpanan belum tersedia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Riwayat baru?": {
+      "main": [
+        [
+          {
+            "node": "Hasil diterima",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Riwayat sudah ada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hasil diterima": {
+      "main": [
+        [
+          {
+            "node": "Ambil hak proses laporan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Riwayat sudah ada": {
+      "main": [
+        [
+          {
+            "node": "Ambil hak proses laporan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ambil hak proses laporan": {
+      "main": [
+        [
+          {
+            "node": "Perlu susun laporan?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siapkan skor resmi": {
+      "main": [
+        [
+          {
+            "node": "Hermes Analisis Kondisi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hermes Analisis Kondisi": {
+      "main": [
+        [
+          {
+            "node": "Hermes Tiga Rekomendasi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hermes Tiga Rekomendasi": {
+      "main": [
+        [
+          {
+            "node": "Validasi dan format laporan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validasi dan format laporan": {
+      "main": [
+        [
+          {
+            "node": "Simpan laporan siap kirim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Perlu susun laporan?": {
+      "main": [
+        [
+          {
+            "node": "Siapkan skor resmi",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Baca laporan siap kirim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simpan laporan siap kirim": {
+      "main": [
+        [
+          {
+            "node": "Baca laporan siap kirim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Baca laporan siap kirim": {
+      "main": [
+        [
+          {
+            "node": "Verifikasi penerima Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verifikasi penerima Owner": {
+      "main": [
+        [
+          {
+            "node": "Format email evaluasi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format email evaluasi": {
+      "main": [
+        [
+          {
+            "node": "Reservasi pengiriman laporan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reservasi pengiriman laporan": {
+      "main": [
+        [
+          {
+            "node": "Kirim Gmail Evaluasi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim Gmail Evaluasi": {
+      "main": [
+        [
+          {
+            "node": "Gmail message ID valid?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Catat pengiriman belum pasti",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail message ID valid?": {
+      "main": [
+        [
+          {
+            "node": "Catat laporan terkirim",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Catat pengiriman belum pasti",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 180,
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "pinData": {}
+}
